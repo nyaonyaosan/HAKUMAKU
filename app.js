@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = { materials: [], byName: new Map(), selected: '', selectedLayer: 0, thicknessStep: 1, liveTimer: 0, layers: [], result: [], reference: [], referenceScale: 'fraction', colors: new Map() };
+const state = { materials: [], byName: new Map(), selected: '', selectedLayer: 0, thicknessStep: 1, liveTimer: 0, layers: [], result: [], reference: [], referenceScale: 'fraction', chartRange: 'settings', colors: new Map() };
 const palette = ['#108fa1','#314f75','#58a7b2','#7b63a8','#b26e52','#2f9a72','#5f7db5','#b48736','#5d9d57','#9b628d'];
 const els = Object.fromEntries(['materialList','materialSearch','materialCount','layerRows','layerEmpty','layerCount','stackVisual','substrate','substrateOptions','substrateThickness','backSurface','waveMin','waveMax','waveStep','rangeNote','chart','chartEmpty','chartTooltip','summary','nkDialog','nkTitle','nkComment','nkChart','nkRange','showCalcMarkers','showRefMarkers','showNkMarkers','referenceScale','toast','tunerLayerName','tunerLayerIndex','tunerThickness','thicknessSteps','thicknessDown','thicknessUp','liveSimulation'].map((id) => [id, document.getElementById(id)]));
 
@@ -111,25 +111,65 @@ function renderReferenceControls() {
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   }
+  const rangeControls = $('#referenceRange');
+  rangeControls.hidden = !hasReference;
+  for (const button of rangeControls.querySelectorAll('button')) {
+    const active = button.dataset.chartRange === state.chartRange;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+}
+function chartWavelengthBounds() {
+  const min = els.waveMin.valueAsNumber, max = els.waveMax.valueAsNumber;
+  const useReference = state.chartRange === 'reference' && state.reference.length;
+  if (!useReference && Number.isFinite(max - min) && min <= max) return [min, max];
+
+  let first = Infinity, last = -Infinity;
+  const points = useReference || !state.result.length ? state.reference : state.result;
+  for (const { w } of points) {
+    first = Math.min(first, w);
+    last = Math.max(last, w);
+  }
+  return [first, last];
 }
 function drawChart() {
-  const reference=state.reference,{ctx,w,h}=canvasSetup(els.chart);ctx.clearRect(0,0,w,h);const data=state.result.length?state.result:reference;if(!data.length){els.chartEmpty.style.display='grid';return}els.chartEmpty.style.display='none';
-  const all=[...state.result,...reference],rawMin=Math.min(...all.map(x=>x.w)),rawMax=Math.max(...all.map(x=>x.w)),xmin=rawMin===rawMax?rawMin-.5:rawMin,xmax=rawMin===rawMax?rawMax+.5:rawMax,pad={l:62,r:24,t:22,b:48},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b,tx=(x)=>pad.l+(x-xmin)/(xmax-xmin||1)*pw,ty=(y)=>pad.t+(1-clamp(y,0,1)/1)*ph,axis='#505762',grid='#e4e7eb',label='#59616c';
+  const reference = state.reference;
+  const { ctx, w, h } = canvasSetup(els.chart);
+  ctx.clearRect(0, 0, w, h);
+  els.chartTooltip.style.display = 'none';
+  if (!state.result.length && !reference.length) {
+    els.chart._map = null;
+    els.chartEmpty.style.display = 'grid';
+    return;
+  }
+  els.chartEmpty.style.display = 'none';
+  const [rawMin, rawMax] = chartWavelengthBounds();
+  const xmin = rawMin === rawMax ? rawMin - .5 : rawMin;
+  const xmax = rawMin === rawMax ? rawMax + .5 : rawMax;
+  const pad={l:62,r:24,t:22,b:48},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b,tx=(x)=>pad.l+(x-xmin)/(xmax-xmin||1)*pw,ty=(y)=>pad.t+(1-clamp(y,0,1)/1)*ph,axis='#505762',grid='#e4e7eb',label='#59616c';
   ctx.font='11px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif';ctx.fillStyle=label;ctx.lineWidth=1;
   for(let i=0;i<=5;i++){const y=i/5,py=ty(y);ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(pad.l,py);ctx.lineTo(w-pad.r,py);ctx.stroke();ctx.textAlign='right';ctx.fillText(`${Math.round(y*100)}%`,pad.l-10,py+4)}
-  const xStep=niceStep(xmax-xmin,5),xStart=Math.ceil(xmin/xStep)*xStep;for(let x=xStart;x<=xmax+xStep*1e-6;x+=xStep){const px=tx(x);ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(px,pad.t);ctx.lineTo(px,h-pad.b);ctx.stroke();ctx.fillStyle=label;ctx.textAlign='center';ctx.fillText(tickLabel(x,xStep),px,h-pad.b+20)}
+  const xStep = niceStep(xmax - xmin, 5), xStart = Math.ceil(xmin / xStep) * xStep;
+  const ticks = [];
+  for (let i = 0; i <= 5; i++) {
+    const x = xStart + i * xStep;
+    if (!Number.isFinite(x) || x > xmax + xStep * 1e-6 || x === ticks.at(-1)) break;
+    ticks.push(x);
+    const px = tx(x);
+    ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(px,pad.t);ctx.lineTo(px,h-pad.b);ctx.stroke();ctx.fillStyle=label;ctx.textAlign='center';ctx.fillText(tickLabel(x,xStep),px,h-pad.b+20);
+  }
   ctx.strokeStyle=axis;ctx.lineWidth=1.35;ctx.beginPath();ctx.moveTo(pad.l,pad.t);ctx.lineTo(pad.l,h-pad.b);ctx.lineTo(w-pad.r,h-pad.b);ctx.stroke();
-  for(let i=0;i<=5;i++){const py=ty(i/5);ctx.beginPath();ctx.moveTo(pad.l,py);ctx.lineTo(pad.l+7,py);ctx.stroke()}for(let x=xStart;x<=xmax+xStep*1e-6;x+=xStep){const px=tx(x);ctx.beginPath();ctx.moveTo(px,h-pad.b);ctx.lineTo(px,h-pad.b-7);ctx.stroke()}
+  for(let i=0;i<=5;i++){const py=ty(i/5);ctx.beginPath();ctx.moveTo(pad.l,py);ctx.lineTo(pad.l+7,py);ctx.stroke()}for(const x of ticks){const px=tx(x);ctx.beginPath();ctx.moveTo(px,h-pad.b);ctx.lineTo(px,h-pad.b-7);ctx.stroke()}
   ctx.fillStyle=label;ctx.textAlign='center';ctx.fillText('波長 (nm)',pad.l+pw/2,h-10);ctx.textAlign='left';
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(pad.l, pad.t, pw, ph);
+  ctx.clip();
   const line=(arr,key,color,dash=[],markers=false)=>{if(!arr.length)return;ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;ctx.setLineDash(dash);arr.forEach((p,i)=>{const x=tx(p.w),y=ty(p[key]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();ctx.setLineDash([]);if(markers)drawMarkers(ctx,arr,(p)=>[tx(p.w),ty(p[key])],color,arr.length)};
   if ($('#showT').checked) line(state.result, 'T', '#078ea2', [], els.showCalcMarkers.checked);
   if ($('#showR').checked) line(state.result, 'R', '#ef8740', [], els.showCalcMarkers.checked);
   if (reference.length) {
     const divisor = state.referenceScale === 'percent' ? 100 : 1;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(pad.l, pad.t, pw, ph);
-    ctx.clip();
     for (const [key, color] of [['T', '#61aebb'], ['R', '#d19a73']]) {
       if (!$('#showRef' + key).checked) continue;
       const coords = point => [tx(point.w), pad.t + (1 - point[key] / divisor) * ph];
@@ -154,12 +194,12 @@ function drawChart() {
       const markers = els.showRefMarkers.checked ? points : isolated;
       drawMarkers(ctx, markers, coords, color, markers.length);
     }
-    ctx.restore();
   }
+  ctx.restore();
   els.chart._map={xmin,xmax,pad,pw,tx,ty};
 }
 function renderSummary(){if(!state.result.length)return els.summary.innerHTML='';const avg=(k)=>state.result.reduce((n,p)=>n+p[k],0)/state.result.length,peak=(k)=>state.result.reduce((a,b)=>b[k]>a[k]?b:a);const pt=peak('T'),pr=peak('R');els.summary.innerHTML=`<span>平均透過率 <b>${(avg('T')*100).toFixed(2)}%</b></span><span>平均反射率 <b>${(avg('R')*100).toFixed(2)}%</b></span><span>最大 T <b>${(pt.T*100).toFixed(2)}% @ ${pt.w.toFixed(1)} nm</b></span><span>最大 R <b>${(pr.R*100).toFixed(2)}% @ ${pr.w.toFixed(1)} nm</b></span>`;}
-function updateRange(){const min=+els.waveMin.value,max=+els.waveMax.value,step=+els.waveStep.value,n=step>0&&max>=min?Math.floor((max-min)/step)+1:0;els.rangeNote.textContent=`${n.toLocaleString()} データ点${n>5000?'（上限超過）':''}`;saveLocal();}
+function updateRange(){const min=+els.waveMin.value,max=+els.waveMax.value,step=+els.waveStep.value,n=step>0&&max>=min?Math.floor((max-min)/step)+1:0;els.rangeNote.textContent=`${n.toLocaleString()} データ点${n>5000?'（上限超過）':''}`;drawChart();saveLocal();}
 
 function showNk(name){const m=state.byName.get(name);if(!m)return;els.nkTitle.textContent=m.name;els.nkComment.textContent=m.comment||'コメントなし';els.nkRange.textContent=`${m.points[0][0].toFixed(1)}–${m.points.at(-1)[0].toFixed(1)} nm / ${m.points.length}点`;els.nkDialog.showModal();requestAnimationFrame(()=>drawNk(m));}
 function drawNk(m){const {ctx,w,h}=canvasSetup(els.nkChart),p={l:54,r:54,t:24,b:46},pw=w-p.l-p.r,ph=h-p.t-p.b,rawMin=m.points[0][0],rawMax=m.points.at(-1)[0],xmin=rawMin===rawMax?rawMin-.5:rawMin,xmax=rawMin===rawMax?rawMax+.5:rawMax,nmax=Math.max(1,...m.points.map(x=>x[1])),kmax=Math.max(.01,...m.points.map(x=>x[2])),axis='#505762',grid='#e4e7eb',label='#59616c',tx=x=>p.l+(x-xmin)/(xmax-xmin)*pw,ty=(v,max)=>p.t+(1-v/max)*ph;ctx.clearRect(0,0,w,h);ctx.font='11px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif';ctx.fillStyle=label;ctx.lineWidth=1;for(let i=0;i<=5;i++){const py=p.t+ph*i/5,nv=nmax*(1-i/5),kv=kmax*(1-i/5);ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(p.l,py);ctx.lineTo(w-p.r,py);ctx.stroke();ctx.fillStyle=label;ctx.textAlign='right';ctx.fillText(tickLabel(nv,nmax/5),p.l-10,py+4);ctx.textAlign='left';ctx.fillText(tickLabel(kv,kmax/5),w-p.r+10,py+4)}const xStep=niceStep(xmax-xmin,7),xStart=Math.ceil(xmin/xStep)*xStep;for(let x=xStart;x<=xmax+xStep*1e-6;x+=xStep){const px=tx(x);ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(px,p.t);ctx.lineTo(px,h-p.b);ctx.stroke();ctx.fillStyle=label;ctx.textAlign='center';ctx.fillText(tickLabel(x,xStep),px,h-p.b+20)}ctx.strokeStyle=axis;ctx.lineWidth=1.35;ctx.beginPath();ctx.moveTo(p.l,p.t);ctx.lineTo(p.l,h-p.b);ctx.lineTo(w-p.r,h-p.b);ctx.lineTo(w-p.r,p.t);ctx.stroke();for(let i=0;i<=5;i++){const py=p.t+ph*i/5;ctx.beginPath();ctx.moveTo(p.l,py);ctx.lineTo(p.l+7,py);ctx.moveTo(w-p.r,py);ctx.lineTo(w-p.r-7,py);ctx.stroke()}for(let x=xStart;x<=xmax+xStep*1e-6;x+=xStep){const px=tx(x);ctx.beginPath();ctx.moveTo(px,h-p.b);ctx.lineTo(px,h-p.b-7);ctx.stroke()}const line=(idx,max,color)=>{ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;m.points.forEach((v,i)=>{const x=tx(v[0]),y=ty(v[idx],max);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();if(els.showNkMarkers.checked)drawMarkers(ctx,m.points,(v)=>[tx(v[0]),ty(v[idx],max)],color,Math.floor(pw/5))};line(1,nmax,'#087fda');line(2,kmax,'#ed7b32');ctx.font='600 11px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif';ctx.fillStyle='#087fda';ctx.textAlign='left';ctx.fillText('n',p.l,15);ctx.fillStyle='#ed7b32';ctx.textAlign='right';ctx.fillText('k',w-p.r,15);ctx.fillStyle=label;ctx.textAlign='center';ctx.fillText('波長 (nm)',p.l+pw/2,h-10);}
@@ -192,7 +232,7 @@ function bind(){
   els.tunerThickness.addEventListener('input',(e)=>setSelectedThickness(e.target.value));els.tunerThickness.addEventListener('change',()=>{renderLayers();scheduleLive();});els.thicknessSteps.addEventListener('click',(e)=>{const b=e.target.closest('[data-step]');if(!b)return;state.thicknessStep=+b.dataset.step;renderTuner();});els.thicknessDown.onclick=()=>adjustThickness(-1);els.thicknessUp.onclick=()=>adjustThickness(1);els.liveSimulation.onchange=()=>{saveLocal();if(els.liveSimulation.checked)scheduleLive();};els.stackVisual.addEventListener('click',(e)=>{const layer=e.target.closest('[data-visual-row]');if(layer)selectLayer(+layer.dataset.visualRow);});
   $('#clearLayersBtn').onclick=()=>{state.layers=[];state.selectedLayer=-1;state.result=[];renderLayers();drawChart();renderSummary()};els.substrate.addEventListener('input',()=>commitSubstrate({revertInvalid:false}));els.substrate.addEventListener('change',()=>commitSubstrate());els.substrate.addEventListener('blur',()=>commitSubstrate());els.substrateThickness.oninput=scheduleLive;els.backSurface.onchange=scheduleLive;[els.waveMin,els.waveMax,els.waveStep].forEach(x=>x.addEventListener('input',()=>{updateRange();scheduleLive();}));$('#calculateBtn').onclick=()=>calculate();document.addEventListener('keydown',(e)=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();calculate();}});
   ['showT','showR','showRefT','showRefR'].forEach(id=>$('#'+id).onchange=drawChart);[els.showCalcMarkers,els.showRefMarkers].forEach((box)=>box.onchange=()=>{drawChart();saveLocal()});els.showNkMarkers.onchange=()=>{const m=state.byName.get(els.nkTitle.textContent);if(m)drawNk(m);saveLocal()};window.addEventListener('resize',()=>{drawChart();const m=state.byName.get(els.nkTitle.textContent);if(els.nkDialog.open&&m)drawNk(m)});
-  $('#saveLayerBtn').onclick=()=>download('hakumaku.layer',layerText());$('#layerFile').onchange=async(e)=>{if(e.target.files[0])openLayer(await e.target.files[0].text());e.target.value=''};$('#newBtn').onclick=()=>{state.layers=[];state.result=[];state.reference=[];state.referenceScale='fraction';renderReferenceControls();renderLayers();drawChart();renderSummary();toast('新しい構成を開始しました')};
+  $('#saveLayerBtn').onclick=()=>download('hakumaku.layer',layerText());$('#layerFile').onchange=async(e)=>{if(e.target.files[0])openLayer(await e.target.files[0].text());e.target.value=''};$('#newBtn').onclick=()=>{state.layers=[];state.result=[];state.reference=[];state.referenceScale='fraction';state.chartRange='settings';renderReferenceControls();renderLayers();drawChart();renderSummary();toast('新しい構成を開始しました')};
   $('#exportCsvBtn').onclick=()=>state.result.length?download('hakumaku-spectrum.csv','Wavelength (nm),Transmittance,Reflectance\n'+state.result.map(p=>`${p.w},${p.T},${p.R}`).join('\n'),'text/csv'):toast('先に計算を実行してください');
   $('#referenceFile').onchange = async ({ target }) => {
     const file = target.files[0];
@@ -223,7 +263,34 @@ function bind(){
     renderReferenceControls();
     drawChart();
   });
+  $('#referenceRange').addEventListener('click', event => {
+    const button = event.target.closest('[data-chart-range]');
+    if (!button || !state.reference.length) return;
+    state.chartRange = button.dataset.chartRange;
+    renderReferenceControls();
+    drawChart();
+  });
   $('#nkFile').onchange=async(e)=>{let n=0;for(const f of e.target.files){const m=parseNk(await f.text(),f.name.replace(/\.nk$/i,''));if(m.points.length){state.materials.push(m);state.byName.set(m.name,m);n++}}state.materials.sort((a,b)=>a.name.localeCompare(b.name));renderMaterialList();renderSubstrates(els.substrate.value);toast(`${n} 件の材料を追加しました`);e.target.value=''};
-  $('#helpBtn').onclick=()=>$('#helpDialog').showModal();els.chart.addEventListener('mousemove',(e)=>{if(!state.result.length)return;const r=els.chart.getBoundingClientRect(),m=els.chart._map,w=m.xmin+(e.clientX-r.left-m.pad.l)/m.pw*(m.xmax-m.xmin),i=clamp(Math.round((w-state.result[0].w)/(state.result[1]?.w-state.result[0].w||1)),0,state.result.length-1),p=state.result[i];els.chartTooltip.innerHTML=`<b>${p.w.toFixed(2)} nm</b><br>T ${(p.T*100).toFixed(3)}%<br>R ${(p.R*100).toFixed(3)}%`;els.chartTooltip.style.display='block';els.chartTooltip.style.left=`${clamp(e.clientX-r.left+12,5,r.width-115)}px`;els.chartTooltip.style.top=`${clamp(e.clientY-r.top-30,5,r.height-75)}px`;});els.chart.onmouseleave=()=>els.chartTooltip.style.display='none';
+  $('#helpBtn').onclick = () => $('#helpDialog').showModal();
+  els.chart.addEventListener('mousemove', event => {
+    const map = els.chart._map;
+    if (!map || !state.result.length) return;
+    const rect = els.chart.getBoundingClientRect();
+    const offset = (event.clientX - rect.left - map.pad.l) / map.pw;
+    const wavelength = map.xmin + offset * (map.xmax - map.xmin);
+    const first = state.result[0].w, last = state.result.at(-1).w;
+    const step = state.result.length > 1 ? state.result[1].w - first : 0;
+    const point = state.result[step > 0 ? clamp(Math.round((wavelength - first) / step), 0, state.result.length - 1) : 0];
+    if (offset < 0 || offset > 1 || wavelength < first - step / 2 || wavelength > last + step / 2 ||
+        point.w < map.xmin || point.w > map.xmax) {
+      els.chartTooltip.style.display = 'none';
+      return;
+    }
+    els.chartTooltip.innerHTML = `<b>${point.w.toFixed(2)} nm</b><br>T ${(point.T * 100).toFixed(3)}%<br>R ${(point.R * 100).toFixed(3)}%`;
+    els.chartTooltip.style.display = 'block';
+    els.chartTooltip.style.left = `${clamp(event.clientX - rect.left + 12, 5, rect.width - 115)}px`;
+    els.chartTooltip.style.top = `${clamp(event.clientY - rect.top - 30, 5, rect.height - 75)}px`;
+  });
+  els.chart.onmouseleave = () => els.chartTooltip.style.display = 'none';
 }
 init();
