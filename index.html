@@ -103,6 +103,6 @@
   <dialog id="nkDialog" class="modal"><form method="dialog"><button class="modal-close" aria-label="閉じる">×</button><p class="eyebrow">OPTICAL CONSTANTS</p><h2 id="nkTitle">材料</h2><p id="nkComment"></p><canvas id="nkChart"></canvas><div class="modal-foot"><div class="nk-foot-info"><span id="nkRange"></span><label class="marker-option"><input id="showNkMarkers" type="checkbox"><span class="marker-sample"></span>データ点マーカー</label></div><button class="btn primary">閉じる</button></div></form></dialog>
   <dialog id="helpDialog" class="modal help-modal"><form method="dialog"><button class="modal-close" aria-label="閉じる">×</button><p class="eyebrow">QUICK GUIDE</p><h2>使い方</h2><ol><li><b>基板を選ぶ</b><span>基板の材質と厚さ、裏面反射の有無を設定します。</span></li><li><b>膜を積む</b><span>材料をダブルクリックして追加し、膜厚を入力します。上側が入射側です。</span></li><li><b>計算する</b><span>波長範囲を指定して計算。CSV、.layer形式で保存できます。</span></li></ol><p class="notice">計算は垂直入射を前提とします。材料データの範囲外では端点の n・k 値を使用します。</p><button class="btn primary">はじめる</button></form></dialog>
   <div class="toast" id="toast" role="status"></div>
-  <script src="app.js?v=reference-range" defer></script>
+  <script src="app.js?v=live-reference-range" defer></script>
 </body>
 </html>

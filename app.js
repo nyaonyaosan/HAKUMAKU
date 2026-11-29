@@ -62,7 +62,14 @@ function renderLayers() {
 function renderStackVisual() { const total = state.layers.reduce((n,l) => n + Math.max(0,+l.thickness||0),0) || 1; els.stackVisual.innerHTML = state.layers.map((l,i) => `<div class="visual-layer ${i===state.selectedLayer?'selected':''}" data-visual-row="${i}" style="background:${colorFor(l.name)};flex:${Math.max(12,l.thickness) / total * 100}"><span>${esc(l.name)}</span></div>`).join('') + `<div class="visual-substrate">${esc(els.substrate.value || '基板')}</div>`; }
 function renderTuner() { const layer=state.layers[state.selectedLayer],disabled=!layer; els.tunerLayerName.textContent=layer?layer.name:'レイヤーを選択'; els.tunerLayerIndex.textContent=layer?`レイヤー ${state.selectedLayer+1} / ${state.layers.length}`:'表の行をクリックしてください'; els.tunerThickness.disabled=disabled; els.thicknessDown.disabled=disabled; els.thicknessUp.disabled=disabled; els.tunerThickness.value=layer?layer.thickness:0; els.thicknessSteps.querySelectorAll('button').forEach((b)=>b.classList.toggle('active',+b.dataset.step===state.thicknessStep)); }
 function selectLayer(index) { if (index<0||index>=state.layers.length) return; state.selectedLayer=index; els.layerRows.querySelectorAll('tr').forEach((tr,i)=>tr.classList.toggle('selected',i===index)); renderStackVisual(); renderTuner(); }
-function scheduleLive() { saveLocal(); if (!els.liveSimulation.checked || !state.layers.length) return; clearTimeout(state.liveTimer); state.liveTimer=setTimeout(()=>calculate({silent:true}),35); }
+function scheduleLive() {
+  saveLocal();
+  clearTimeout(state.liveTimer);
+  if (!els.liveSimulation.checked || !state.layers.length) return;
+  state.liveTimer = setTimeout(() => {
+    if (els.liveSimulation.checked) calculate({silent:true});
+  }, 35);
+}
 function setSelectedThickness(value,{rerender=false}={}) { const layer=state.layers[state.selectedLayer]; if(!layer)return; layer.thickness=Math.max(0,Math.round((+value||0)*1000)/1000); const input=els.layerRows.querySelector(`[data-thickness="${state.selectedLayer}"]`); if(input&&document.activeElement!==input)input.value=layer.thickness; els.tunerThickness.value=layer.thickness; renderStackVisual(); if(rerender)renderLayers(); else scheduleLive(); }
 function adjustThickness(direction) { const layer=state.layers[state.selectedLayer]; if(!layer)return; setSelectedThickness(layer.thickness+direction*state.thicknessStep,{rerender:true}); scheduleLive(); }
 function addLayer(name) { if (!state.byName.has(name)) return; if (state.layers.length >= 100) return toast('最大100層です'); state.layers.push({name,thickness:100}); state.selectedLayer=state.layers.length-1; renderLayers(); scheduleLive(); toast(`${name} を追加しました`); }
@@ -85,14 +92,18 @@ function interfaceRT(layers, wave, nIn, nOut) {
   const r=div(sub(mul(nIn,B),Cc),D), t=div(scale(nIn,2),D); return {R:abs2(r),T:(nOut.re/Math.max(1e-12,nIn.re))*abs2(t)};
 }
 function calculate({silent=false}={}) {
-  const min=+els.waveMin.value,max=+els.waveMax.value,step=+els.waveStep.value,subMat=state.byName.get(els.substrate.value),thickness=+els.substrateThickness.value;
-  if (!state.layers.length) return toast('薄膜を1層以上追加してください'); if (!subMat) return toast('基板を選択してください'); if (!(step>0&&max>=min)) return toast('波長範囲を確認してください');
+  const useReference = els.liveSimulation.checked && state.chartRange === 'reference' && state.reference.length > 0;
+  const [min, max] = useReference ? chartWavelengthBounds() : [els.waveMin.valueAsNumber, els.waveMax.valueAsNumber];
+  const step = els.waveStep.valueAsNumber, subMat = state.byName.get(els.substrate.value), thickness = +els.substrateThickness.value;
+  if (!state.layers.length) return toast('薄膜を1層以上追加してください'); if (!subMat) return toast('基板を選択してください');
+  if (!(Number.isFinite(max - min) && min > 0 && max >= min && Number.isFinite(step) && step > 0)) return toast('波長範囲を確認してください');
   const count=Math.floor((max-min)/step)+1; if (count>5000) return toast('データ点は5000点以下にしてください');
   const result=[]; for(let i=0;i<count;i++){const w=min+i*step,[ns,ks]=nkAt(subMat,w),N=C(ns,-ks),front=interfaceRT(state.layers,w,C(1),N); let T=front.T,R=front.R;
     if(els.backSurface.checked){const reverse=interfaceRT([...state.layers].reverse(),w,N,C(1)),back=interfaceRT([],w,N,C(1)),a=Math.exp(-4*Math.PI*ks/w*thickness*1e6),den=1-reverse.R*back.R*a*a;T=front.T*back.T*a/den;R=front.R+front.T*reverse.T*back.R*a*a/den;}
     result.push({w,T:Math.max(0,T),R:Math.max(0,R)});
   }
   state.result=result; drawChart(); renderSummary(); saveLocal(); if(!silent)toast(`${result.length} 点を計算しました`);
+  return true;
 }
 
 function canvasSetup(canvas) { const r=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1; canvas.width=Math.max(1,Math.round(r.width*dpr));canvas.height=Math.max(1,Math.round(r.height*dpr));const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);return {ctx,w:r.width,h:r.height}; }
@@ -249,6 +260,7 @@ function bind(){
       state.referenceScale = 'fraction';
       renderReferenceControls();
       drawChart();
+      if (state.chartRange === 'reference') scheduleLive();
       toast(`${points.length} 点の参照データを読み込みました`);
     } catch {
       if (target.files[0] === file) toast('参照データの読み込みに失敗しました');
@@ -268,7 +280,8 @@ function bind(){
     if (!button || !state.reference.length) return;
     state.chartRange = button.dataset.chartRange;
     renderReferenceControls();
-    drawChart();
+    clearTimeout(state.liveTimer);
+    if (!els.liveSimulation.checked || !calculate({ silent: true })) drawChart();
   });
   $('#nkFile').onchange=async(e)=>{let n=0;for(const f of e.target.files){const m=parseNk(await f.text(),f.name.replace(/\.nk$/i,''));if(m.points.length){state.materials.push(m);state.byName.set(m.name,m);n++}}state.materials.sort((a,b)=>a.name.localeCompare(b.name));renderMaterialList();renderSubstrates(els.substrate.value);toast(`${n} 件の材料を追加しました`);e.target.value=''};
   $('#helpBtn').onclick = () => $('#helpDialog').showModal();
